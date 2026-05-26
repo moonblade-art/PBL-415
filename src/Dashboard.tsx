@@ -1,11 +1,17 @@
+// src/Dashboard.tsx
 import React, { useEffect, useState, useCallback } from 'react';
-import logo from './public/logo1.jpeg';
 import { Line } from 'react-chartjs-2';
+import { createClient, SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
 import {
-  TrendingUp, 
-  ArrowUpCircle, 
-  ArrowDownCircle, 
-  Database 
+  TrendingUp,
+  ArrowUpCircle,
+  ArrowDownCircle,
+  Database,
+  Wifi,
+  WifiOff,
+  AlertTriangle,
+  Activity,
+  RefreshCw,
 } from 'lucide-react';
 import {
   Chart as ChartJS,
@@ -17,13 +23,46 @@ import {
   Tooltip,
   Legend,
   Filler,
+  ChartData,
+  ChartOptions,
 } from 'chart.js';
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler);
+// Register ChartJS components
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  PointElement,
+  LineElement,
+  Title,
+  Tooltip,
+  Legend,
+  Filler
+);
 
-interface DataPoint {
+// ─────────────────────────────────────────────────────────────────────────────
+// TYPES
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface TurbidityRecord {
+  id: string;
   created_at: string;
-  value: string;
+  ntu: number;
+  status: string;
+  device_health: string;
+  is_anomaly: boolean | null;
+}
+
+interface PredictionRecord {
+  predicted_ntu: number;
+  predicted_status: string;
+  yhat_lower?: number;
+  yhat_upper?: number;
+  target_time: string;
+}
+
+interface DeviceRecord {
+  device_id: string;
+  last_seen_at: string;
 }
 
 type WaterQuality = {
@@ -34,117 +73,444 @@ type WaterQuality = {
   borderClass: string;
 };
 
+type ConnectionStatus = 'online' | 'offline' | 'connecting';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SUPABASE CLIENT
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Ganti dengan config project kamu
+const SUPABASE_URL = import.meta.env?.VITE_SUPABASE_URL || 
+                     'https://muvjxgjgbyztwrsdsvvf.supabase.co';
+const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY || 
+                          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im11dmp4Z2pnYnl6dHdyc2RzdnZmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc5MDU0NDMsImV4cCI6MjA5MzQ4MTQ0M30.5l2UHzNUMSK1ooS7ufv3WQMmDUKaZ3CpTP6AJUVbWXQ';
+
+const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+
 const getWaterQuality = (ntu: number | null): WaterQuality => {
-  if (ntu === null) return { label: 'Memuat...', textClass: 'text-gray-400', bgClass: 'bg-gray-100', dotClass: 'bg-gray-400', borderClass: 'border-gray-200' };
-  if (ntu <= 5)   return { label: 'Sangat Jernih', textClass: 'text-emerald-600', bgClass: 'bg-emerald-50',  dotClass: 'bg-emerald-500', borderClass: 'border-emerald-200' };
-  if (ntu <= 25)  return { label: 'Jernih',        textClass: 'text-teal-600',    bgClass: 'bg-teal-50',    dotClass: 'bg-teal-500',    borderClass: 'border-teal-200'    };
-  if (ntu <= 50)  return { label: 'Agak Keruh',    textClass: 'text-amber-600',   bgClass: 'bg-amber-50',   dotClass: 'bg-amber-500',   borderClass: 'border-amber-200'   };
-  if (ntu <= 100) return { label: 'Keruh',         textClass: 'text-orange-600',  bgClass: 'bg-orange-50',  dotClass: 'bg-orange-500',  borderClass: 'border-orange-200'  };
-  return               { label: 'Sangat Keruh',  textClass: 'text-red-600',     bgClass: 'bg-red-50',     dotClass: 'bg-red-500',     borderClass: 'border-red-200'     };
+  if (ntu === null)
+    return { 
+      label: 'Memuat...', 
+      textClass: 'text-gray-400', 
+      bgClass: 'bg-gray-100', 
+      dotClass: 'bg-gray-400', 
+      borderClass: 'border-gray-200' 
+    };
+  
+  if (ntu <= 5)
+    return { 
+      label: 'Sangat Jernih', 
+      textClass: 'text-emerald-600', 
+      bgClass: 'bg-emerald-50',  
+      dotClass: 'bg-emerald-500', 
+      borderClass: 'border-emerald-200' 
+    };
+  
+  if (ntu <= 25)
+    return { 
+      label: 'Jernih',        
+      textClass: 'text-teal-600',    
+      bgClass: 'bg-teal-50',    
+      dotClass: 'bg-teal-500',    
+      borderClass: 'border-teal-200'    
+    };
+  
+  if (ntu <= 50)
+    return { 
+      label: 'Agak Keruh',    
+      textClass: 'text-amber-600',   
+      bgClass: 'bg-amber-50',   
+      dotClass: 'bg-amber-500',   
+      borderClass: 'border-amber-200'   
+    };
+  
+  if (ntu <= 100)
+    return { 
+      label: 'Keruh',         
+      textClass: 'text-orange-600',  
+      bgClass: 'bg-orange-50',  
+      dotClass: 'bg-orange-500',  
+      borderClass: 'border-orange-200'  
+    };
+  
+  return { 
+    label: 'Sangat Keruh', 
+    textClass: 'text-red-600',     
+    bgClass: 'bg-red-50',     
+    dotClass: 'bg-red-500',     
+    borderClass: 'border-red-200'     
+  };
+};
+
+type HealthInfo = {
+  label: string;
+  desc: string;
+  textClass: string;
+  bgClass: string;
+  borderClass: string;
+  icon: React.FC<{ className?: string }>;
+};
+
+const getHealthInfo = (raw: string | null): HealthInfo => {
+  if (!raw)
+    return { 
+      label: 'Memuat...', 
+      desc: '', 
+      textClass: 'text-gray-400', 
+      bgClass: 'bg-gray-50', 
+      borderClass: 'border-gray-200', 
+      icon: Wifi 
+    };
+  
+  switch (raw) {
+    case 'OK':
+    case 'BOOT_OK':
+      return { 
+        label: 'Perangkat Normal', 
+        desc: 'Sensor aktif & terhubung ke cloud.', 
+        textClass: 'text-emerald-600', 
+        bgClass: 'bg-emerald-50', 
+        borderClass: 'border-emerald-200', 
+        icon: Wifi 
+      };
+    
+    case 'WN':
+      return { 
+        label: 'Mode Lokal', 
+        desc: 'WiFi terputus, data disimpan offline.', 
+        textClass: 'text-amber-600', 
+        bgClass: 'bg-amber-50', 
+        borderClass: 'border-amber-200', 
+        icon: WifiOff 
+      };
+    
+    case 'CR':
+    case 'SENSOR_DRY':
+      return { 
+        label: 'Sensor Kering!', 
+        desc: 'Sensor tidak tercelup air — periksa segera.', 
+        textClass: 'text-red-600', 
+        bgClass: 'bg-red-50', 
+        borderClass: 'border-red-200', 
+        icon: AlertTriangle 
+      };
+    
+    case 'ADC_ANOMALI':
+      return { 
+        label: 'ADC Anomali', 
+        desc: 'Nilai ADC di luar rentang valid.', 
+        textClass: 'text-red-600', 
+        bgClass: 'bg-red-50', 
+        borderClass: 'border-red-200', 
+        icon: AlertTriangle 
+      };
+    
+    default:
+      return { 
+        label: raw, 
+        desc: '', 
+        textClass: 'text-gray-500', 
+        bgClass: 'bg-gray-50', 
+        borderClass: 'border-gray-200', 
+        icon: Wifi 
+      };
+  }
 };
 
 const QUALITY_GUIDE = [
-  { range: '0 – 5 NTU',    label: 'Sangat Jernih', desc: 'Aman dikonsumsi langsung',          dotClass: 'bg-emerald-500' },
-  { range: '5 – 25 NTU',   label: 'Jernih',         desc: 'Baik untuk penggunaan umum',        dotClass: 'bg-teal-500'    },
-  { range: '25 – 50 NTU',  label: 'Agak Keruh',     desc: 'Perlu pemantauan lebih lanjut',     dotClass: 'bg-amber-500'   },
-  { range: '50 – 100 NTU', label: 'Keruh',           desc: 'Tidak disarankan untuk dikonsumsi', dotClass: 'bg-orange-500'  },
-  { range: '> 100 NTU',    label: 'Sangat Keruh',   desc: 'Tidak layak untuk digunakan',       dotClass: 'bg-red-500'     },
+  { range: '0 – 5 NTU',    label: 'Sangat Jernih', desc: 'Aman dikonsumsi langsung',           dotClass: 'bg-emerald-500' },
+  { range: '5 – 25 NTU',   label: 'Jernih',         desc: 'Baik untuk penggunaan umum',         dotClass: 'bg-teal-500'    },
+  { range: '25 – 50 NTU',  label: 'Agak Keruh',     desc: 'Perlu pemantauan lebih lanjut',      dotClass: 'bg-amber-500'   },
+  { range: '50 – 100 NTU', label: 'Keruh',          desc: 'Tidak disarankan untuk dikonsumsi',  dotClass: 'bg-orange-500'  },
+  { range: '> 100 NTU',    label: 'Sangat Keruh',   desc: 'Tidak layak untuk digunakan',        dotClass: 'bg-red-500'     },
 ];
 
-/* ─── Decorative wave SVG ──────────────────────────────────────────────── */
-const WaveDecor = () => (
-  <svg className="absolute bottom-0 left-0 w-full opacity-10" viewBox="0 0 1440 80" preserveAspectRatio="none">
-    <path d="M0,40 C360,80 1080,0 1440,40 L1440,80 L0,80 Z" fill="white"/>
+// ─────────────────────────────────────────────────────────────────────────────
+// SUB-COMPONENTS
+// ─────────────────────────────────────────────────────────────────────────────
+
+const WaveDecor: React.FC = () => (
+  <svg 
+    className="absolute bottom-0 left-0 w-full opacity-10" 
+    viewBox="0 0 1440 80" 
+    preserveAspectRatio="none"
+  >
+    <path d="M0,40 C360,80 1080,0 1440,40 L1440,80 L0,80 Z" fill="white" />
   </svg>
 );
 
-/* ─── Pulse dot ────────────────────────────────────────────────────────── */
-const PulseDot = ({ className = '' }: { className?: string }) => (
-  <span className={`relative flex h-2.5 w-2.5 ${className}`}>
-    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-  </span>
-);
+interface PulseDotProps {
+  className?: string;
+  status?: ConnectionStatus;
+}
 
-/* ─── Stat Mini Card ───────────────────────────────────────────────────── */
-const StatCard = ({ icon: Icon, label, value }: { icon: any; label: string; value: string }) => (
+const PulseDot: React.FC<PulseDotProps> = ({ className = '', status = 'online' }) => {
+  const getStatusColors = () => {
+    switch (status) {
+      case 'online':
+        return { bg: 'bg-emerald-500', ping: 'bg-emerald-400' };
+      case 'offline':
+        return { bg: 'bg-gray-400', ping: 'bg-gray-300' };
+      case 'connecting':
+        return { bg: 'bg-amber-500', ping: 'bg-amber-400' };
+      default:
+        return { bg: 'bg-gray-400', ping: 'bg-gray-300' };
+    }
+  };
+
+  const colors = getStatusColors();
+
+  return (
+    <span className={`relative flex h-2.5 w-2.5 ${className}`}>
+      {status === 'online' && (
+        <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${colors.ping} opacity-75`} />
+      )}
+      <span className={`relative inline-flex rounded-full h-2.5 w-2.5 ${colors.bg}`} />
+    </span>
+  );
+};
+
+interface StatCardProps {
+  icon: React.FC<{ className?: string }>;
+  label: string;
+  value: string;
+  subValue?: string;
+}
+
+const StatCard: React.FC<StatCardProps> = ({ icon: Icon, label, value, subValue }) => (
   <div className="bg-white rounded-2xl p-5 flex items-center gap-4 border border-accent/60 shadow-sm hover:shadow-md transition-shadow duration-300">
     <div className="w-11 h-11 rounded-xl bg-accent/40 flex items-center justify-center shrink-0">
-      {/* Icon sekarang dipanggil sebagai komponen dengan class Tailwind untuk warna */}
       <Icon className="w-6 h-6 text-primary" />
     </div>
-    <div className="min-w-0">
-      <p className="text-xs font-semibold text-secondary/70 uppercase tracking-widest truncate">{label}</p>
-      <p className="text-lg font-bold text-primary mt-0.5 font-mono">{value}</p>
+    <div className="min-w-0 flex-1">
+      <p className="text-xs font-semibold text-secondary/70 uppercase tracking-widest truncate">
+        {label}
+      </p>
+      <p className="text-lg font-bold text-primary mt-0.5 font-mono">
+        {value}
+      </p>
+      {subValue && (
+        <p className="text-xs text-secondary/60 mt-0.5">{subValue}</p>
+      )}
     </div>
   </div>
 );
 
-/* ─── Main Dashboard ───────────────────────────────────────────────────── */
+// ─────────────────────────────────────────────────────────────────────────────
+// MAIN DASHBOARD COMPONENT
+// ─────────────────────────────────────────────────────────────────────────────
+
 const Dashboard: React.FC = () => {
-  const [history, setHistory]     = useState<DataPoint[]>([]);
-  const [prediction, setPrediction] = useState<number | null>(null);
-  const [anomaly, setAnomaly]     = useState<number | null>(null);
+  // State
+  const [history, setHistory] = useState<TurbidityRecord[]>([]);
+  const [deviceHealth, setDeviceHealth] = useState<string | null>(null);
+  const [prediction, setPrediction] = useState<PredictionRecord | null>(null);
+  const [anomalyCount, setAnomalyCount] = useState<number>(0);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
+  const [lastSeen, setLastSeen] = useState<Date | null>(null);
 
-  const USERNAME = 'axyou';
-  const AIO_KEY  = 'aio_NWcW84j0cviYqDWufBuAma5PyDwU';
+  // Ref for realtime channel
+  const [channel, setChannel] = useState<RealtimeChannel | null>(null);
+
+  // ─── FETCH DATA ───────────────────────────────────────────────────────────
 
   const fetchTurbidity = useCallback(async () => {
     try {
-      const res  = await fetch(`https://io.adafruit.com/api/v2/${USERNAME}/feeds/turbidity/data`, { headers: { 'X-AIO-Key': AIO_KEY } });
-      const data = await res.json();
-      setHistory(data.slice(0, 20).reverse());
-    } catch (e) { console.error('Turbidity error:', e); }
+      const { data, error } = await supabase
+        .from('turbidity_valid')
+        .select('id, created_at, ntu, status, device_health, is_anomaly')
+        .order('created_at', { ascending: true })
+        .limit(20);
+
+      if (error) throw error;
+      
+      setHistory(data || []);
+      
+      // Update last seen time
+      if (data && data.length > 0) {
+        const latest = data[data.length - 1];
+        setLastSeen(new Date(latest.created_at));
+        
+        // Check if device is online (data received in last 60 seconds)
+        const timeDiff = Date.now() - new Date(latest.created_at).getTime();
+        if (timeDiff < 60000) {
+          setConnectionStatus('online');
+        } else if (timeDiff < 300000) { // 5 minutes
+          setConnectionStatus('connecting');
+        } else {
+          setConnectionStatus('offline');
+        }
+      } else {
+        setConnectionStatus('offline');
+      }
+      
+    } catch (e: any) {
+      console.error('[fetch] turbidity:', e);
+      setError('Gagal memuat data turbidity');
+      setConnectionStatus('offline');
+    }
+  }, []);
+
+  const fetchDeviceHealth = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('turbidity_data')
+        .select('device_health')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .single();
+
+      if (error && error.code !== 'PGRST116') throw error;
+      setDeviceHealth(data?.device_health ?? null);
+    } catch (e: any) {
+      console.error('[fetch] device_health:', e);
+    }
   }, []);
 
   const fetchPrediction = useCallback(async () => {
     try {
-      const res  = await fetch(`https://io.adafruit.com/api/v2/${USERNAME}/feeds/prediction/data/last`, { headers: { 'X-AIO-Key': AIO_KEY } });
-      const data = await res.json();
-      setPrediction(parseFloat(data.value));
-    } catch (e) { console.error('Prediction error:', e); }
+      const { data, error } = await supabase
+        .from('turbidity_predictions')
+        .select('predicted_ntu, predicted_status, yhat_lower, yhat_upper, target_time')
+        .order('predicted_at', { ascending: false })
+        .limit(1)
+        .single();
+
+      if (error && error.code !== 'PGRST116') throw error;
+      setPrediction(data || null);
+    } catch (e: any) {
+      setPrediction(null);
+    }
   }, []);
 
-  const fetchAnomaly = useCallback(async () => {
+  const fetchAnomalyCount = useCallback(async () => {
     try {
-      const res  = await fetch(`https://io.adafruit.com/api/v2/${USERNAME}/feeds/anomaly-status/data/last`, { headers: { 'X-AIO-Key': AIO_KEY } });
-      const data = await res.json();
-      setAnomaly(parseInt(data.value));
-    } catch (e) { console.error('Anomaly error:', e); }
+      const { count, error } = await supabase
+        .from('turbidity_data')
+        .select('id', { count: 'exact', head: true })
+        .eq('is_anomaly', true)
+        .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+
+      if (error) throw error;
+      setAnomalyCount(count || 0);
+    } catch (e: any) {
+      setAnomalyCount(0);
+    }
   }, []);
 
-  const fetchAllData = useCallback(async () => {
-    await Promise.all([fetchTurbidity(), fetchPrediction(), fetchAnomaly()]);
+  const fetchAll = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    
+    await Promise.all([
+      fetchTurbidity(),
+      fetchDeviceHealth(),
+      fetchPrediction(),
+      fetchAnomalyCount(),
+    ]);
+    
     setLastUpdate(new Date());
     setIsLoading(false);
-  }, [fetchTurbidity, fetchPrediction, fetchAnomaly]);
+  }, [fetchTurbidity, fetchDeviceHealth, fetchPrediction, fetchAnomalyCount]);
+
+  // ─── REALTIME SUBSCRIPTION ────────────────────────────────────────────────
 
   useEffect(() => {
-    fetchAllData();
-    const interval = setInterval(fetchAllData, 5000);
-    return () => clearInterval(interval);
-  }, [fetchAllData]);
+    // Initial fetch
+    fetchAll();
 
-  const currentValue = history.length > 0 ? Number(history[history.length - 1]?.value) : null;
-  const avgValue     = history.length > 0 ? history.reduce((s, d) => s + Number(d.value), 0) / history.length : null;
-  const maxValue     = history.length > 0 ? Math.max(...history.map(d => Number(d.value))) : null;
-  const minValue     = history.length > 0 ? Math.min(...history.map(d => Number(d.value))) : null;
+    // Setup realtime subscription
+    const realtimeChannel = supabase
+      .channel('turbidity_changes')
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'turbidity_data',
+          filter: 'is_valid=eq.true',
+        },
+        (payload) => {
+          console.log('[Realtime] New data:', payload);
+          // Fetch latest data when new record arrives
+          fetchTurbidity();
+          fetchDeviceHealth();
+          setLastUpdate(new Date());
+          setConnectionStatus('online');
+        }
+      )
+      .on('system', { event: '*' }, (payload) => {
+        console.log('[Realtime] System event:', payload);
+        if (payload.type === 'SYSTEM' && payload.status === 'ok') {
+          setConnectionStatus('online');
+        }
+      })
+      .subscribe((status) => {
+        console.log('[Realtime] Subscription status:', status);
+        if (status === 'SUBSCRIBED') {
+          setConnectionStatus('online');
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setConnectionStatus('offline');
+        }
+      });
 
-  const quality   = getWaterQuality(currentValue);
-  const isAnomaly = anomaly === 1;
+    setChannel(realtimeChannel);
 
-  /* Chart */
-  const chartData = {
-    labels: history.map(d =>
-      new Date(d.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+    // Polling fallback (every 15 seconds)
+    const pollingInterval = setInterval(() => {
+      fetchAll();
+    }, 15000);
+
+    // Cleanup
+    return () => {
+      if (realtimeChannel) {
+        supabase.removeChannel(realtimeChannel);
+      }
+      clearInterval(pollingInterval);
+    };
+  }, [fetchAll, fetchTurbidity, fetchDeviceHealth]);
+
+  // ─── DERIVED VALUES ───────────────────────────────────────────────────────
+
+  const currentNTU = history.length > 0 ? history[history.length - 1].ntu : null;
+  
+  const avgValue = history.length > 0 
+    ? history.reduce((sum, d) => sum + d.ntu, 0) / history.length 
+    : null;
+  
+  const maxValue = history.length > 0 ? Math.max(...history.map(d => d.ntu)) : null;
+  const minValue = history.length > 0 ? Math.min(...history.map(d => d.ntu)) : null;
+
+  const quality = getWaterQuality(currentNTU);
+  const healthInfo = getHealthInfo(deviceHealth);
+  const HealthIcon = healthInfo.icon;
+  
+  const isCritical = ['CR', 'SENSOR_DRY', 'ADC_ANOMALI'].includes(deviceHealth || '');
+  const isOffline = connectionStatus === 'offline';
+
+  // ─── CHART DATA ───────────────────────────────────────────────────────────
+
+  const chartData: ChartData<'line'> = {
+    labels: history.map(d => 
+      new Date(d.created_at).toLocaleTimeString('id-ID', { 
+        hour: '2-digit', 
+        minute: '2-digit',
+        second: '2-digit'
+      })
     ),
     datasets: [{
       label: 'Turbidity (NTU)',
-      data: history.map(d => Number(d.value)),
+      data: history.map(d => d.ntu),
       borderColor: '#567C8D',
-      backgroundColor: (ctx: any) => {
+      backgroundColor: (ctx) => {
+        if (!ctx.chart.ctx) return 'rgba(86,124,141,0.1)';
         const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 300);
         gradient.addColorStop(0, 'rgba(86,124,141,0.25)');
         gradient.addColorStop(1, 'rgba(86,124,141,0.01)');
@@ -152,7 +518,7 @@ const Dashboard: React.FC = () => {
       },
       tension: 0.45,
       fill: true,
-      pointRadius: 5,
+      pointRadius: 4,
       pointBackgroundColor: '#2F4156',
       pointBorderColor: '#fff',
       pointBorderWidth: 2,
@@ -160,7 +526,7 @@ const Dashboard: React.FC = () => {
     }],
   };
 
-  const chartOptions = {
+  const chartOptions: ChartOptions<'line'> = {
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
@@ -172,23 +538,47 @@ const Dashboard: React.FC = () => {
         padding: 12,
         cornerRadius: 10,
         displayColors: false,
-        callbacks: { label: (ctx: any) => `${ctx.parsed.y.toFixed(2)} NTU` },
+        callbacks: {
+          label: (ctx) => {
+            const yValue = ctx.parsed.y;
+            return yValue !== null ? `${yValue.toFixed(2)} NTU` : 'N/A';
+          },
+          afterLabel: (ctx) => {
+            const record = history[ctx.dataIndex];
+            return record.status ? `Status: ${record.status}` : '';
+          },
+        },
       },
     },
     scales: {
-      x: {
-        grid: { color: 'rgba(200,217,230,0.25)' },
-        ticks: { color: '#567C8D', font: { size: 11, family: 'Poppins' } },
+      x: { 
+        grid: { color: 'rgba(200,217,230,0.25)' }, 
+        ticks: { 
+          color: '#567C8D', 
+          font: { size: 10, family: 'Poppins' },
+          maxRotation: 0,
+          autoSkip: true,
+          maxTicksLimit: 10,
+        },
       },
-      y: {
-        grid: { color: 'rgba(200,217,230,0.25)' },
-        ticks: { color: '#567C8D', font: { size: 11, family: 'Poppins' } },
+      y: { 
+        grid: { color: 'rgba(200,217,230,0.25)' }, 
+        ticks: { 
+          color: '#567C8D', 
+          font: { size: 10, family: 'Poppins' } 
+        },
+        beginAtZero: true,
       },
+    },
+    interaction: {
+      intersect: false,
+      mode: 'index',
     },
   };
 
-  /* ── Loading screen ── */
-  if (isLoading) {
+  // ─── LOADING STATE ────────────────────────────────────────────────────────
+
+  if (isLoading && history.length === 0) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-5 font-poppins">
         <div className="relative w-16 h-16">
@@ -197,45 +587,55 @@ const Dashboard: React.FC = () => {
         </div>
         <div className="text-center">
           <p className="text-primary font-semibold text-lg">Memuat Data</p>
-          <p className="text-secondary text-sm mt-1">Menghubungkan ke sensor…</p>
+          <p className="text-secondary text-sm mt-1">Menghubungkan ke Supabase…</p>
         </div>
       </div>
     );
   }
 
+  // ─── RENDER ───────────────────────────────────────────────────────────────
+
   return (
     <div className="min-h-screen bg-background font-poppins">
-
-      {/* ══ HEADER ══════════════════════════════════════════════════════════ */}
+      
+      {/* ══ HEADER ═════════════════════════════════════════════════════════ */}
       <header className="relative bg-primary overflow-hidden">
         <WaveDecor />
-
-        {/* subtle grid texture */}
-        <div
-          className="absolute inset-0 opacity-5"
-          style={{ backgroundImage: 'radial-gradient(circle, #C8D9E6 1px, transparent 1px)', backgroundSize: '24px 24px' }}
+        <div 
+          className="absolute inset-0 opacity-5" 
+          style={{ 
+            backgroundImage: 'radial-gradient(circle, #C8D9E6 1px, transparent 1px)', 
+            backgroundSize: '24px 24px' 
+          }} 
         />
-
         <div className="relative max-w-[95%] mx-auto px-6 lg:px-10 py-6 flex items-center justify-between">
-          {/* Brand */}
           <div className="flex items-center gap-4">
-              <img src="/logo1.jpeg" alt="AQUOS Logo" className="w-12 h-12 object-cover rounded-lg" />
+            <img src="/logo1.jpeg" alt="AQUOS Logo" className="w-12 h-12 object-cover rounded-lg" />
             <div>
               <h1 className="text-white font-bold text-xl lg:text-2xl leading-tight tracking-tight">
                 AQUOS
               </h1>
               <p className="text-accent/70 text-xs mt-0.5 tracking-wide">
-                Monitoring Kejernihan Air
+                Monitoring Kekeruhan Air
               </p>
             </div>
           </div>
-
-          {/* Live badge + time */}
+          
           <div className="flex flex-col items-end gap-2">
-            <div className="flex items-center gap-2 bg-white/10 border border-white/15 rounded-full px-4 py-2 backdrop-blur-sm">
-              <PulseDot />
-              <span className="text-white text-xs font-semibold tracking-widest uppercase">Live</span>
+            {/* Connection Status Badge */}
+            <div className={`flex items-center gap-2 border rounded-full px-4 py-2 backdrop-blur-sm transition-all duration-300 ${
+              isOffline 
+                ? 'bg-gray-100/20 border-gray-300/30' 
+                : 'bg-white/10 border-white/15'
+            }`}>
+              <PulseDot status={connectionStatus} />
+              <span className={`text-xs font-semibold tracking-widest uppercase ${
+                isOffline ? 'text-gray-300' : 'text-white'
+              }`}>
+                {isOffline ? 'OFFLINE' : 'LIVE'}
+              </span>
             </div>
+            
             {lastUpdate && (
               <p className="text-accent/60 text-xs">
                 Diperbarui {lastUpdate.toLocaleTimeString('id-ID')}
@@ -245,104 +645,193 @@ const Dashboard: React.FC = () => {
         </div>
       </header>
 
-      {/* ══ MAIN CONTENT ═════════════════════════════════════════════════════ */}
+      {/* ══ MAIN ════════════════════════════════════════════════════════════ */}
       <main className="max-w-[95%] mx-auto px-6 lg:px-10 py-8 space-y-6">
+        
+        {/* ── Error Banner ── */}
+        {error && (
+          <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-2xl px-5 py-4 text-red-700">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <p className="text-sm font-semibold">{error}</p>
+            <button 
+              onClick={fetchAll}
+              className="ml-auto text-xs font-semibold underline hover:text-red-800 flex items-center gap-1"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Coba Lagi
+            </button>
+          </div>
+        )}
 
-        {/* ── Row 1: Hero cards ── */}
+        {/* ── Offline Warning ── */}
+        {isOffline && !error && (
+          <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-2xl px-5 py-4 text-amber-700">
+            <WifiOff className="w-5 h-5 shrink-0" />
+            <p className="text-sm font-semibold">
+              Perangkat offline — data terakhir diperbarui{' '}
+              {lastSeen ? lastSeen.toLocaleTimeString('id-ID') : 'tidak tersedia'}
+            </p>
+          </div>
+        )}
+
+        {/* ── Critical Alert ── */}
+        {isCritical && (
+          <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-2xl px-5 py-4 text-red-700">
+            <AlertTriangle className="w-5 h-5 shrink-0 animate-pulse" />
+            <p className="text-sm font-semibold">
+              {deviceHealth === 'SENSOR_DRY'
+                ? '⚠️ Sensor kering — pastikan sensor tercelup ke dalam air!'
+                : deviceHealth === 'ADC_ANOMALI'
+                ? '⚠️ ADC anomali terdeteksi — periksa koneksi sensor!'
+                : '⚠️ Status perangkat kritis — perlu perhatian segera!'}
+            </p>
+          </div>
+        )}
+
+        {/* ── Row 1: Hero Cards ── */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-
-          {/* Current Value — hero card */}
-          <div className="relative bg-primary rounded-3xl p-7 overflow-hidden shadow-lg shadow-primary/20 col-span-1">
-            {/* decorative circle */}
+          
+          {/* Current NTU */}
+          <div className="relative bg-primary rounded-3xl p-7 overflow-hidden shadow-lg shadow-primary/20">
             <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-secondary/30" />
             <div className="absolute -bottom-6 -left-6 w-24 h-24 rounded-full bg-secondary/20" />
-
             <div className="relative z-10">
-              <div className="flex items-center gap-2 mb-5">
-                <span className="text-accent/80 text-xs font-semibold uppercase tracking-widest">Nilai Saat Ini</span>
-              </div>
-
+              <p className="text-accent/80 text-xs font-semibold uppercase tracking-widest mb-5">
+                Nilai Saat Ini
+              </p>
               <div className="flex items-end gap-2 mb-4">
                 <span className="text-5xl font-bold text-white font-mono leading-none">
-                  {currentValue !== null ? currentValue.toFixed(1) : '--'}
+                  {currentNTU !== null ? currentNTU.toFixed(1) : '--'}
                 </span>
                 <span className="text-accent/70 text-lg mb-1 font-medium">NTU</span>
               </div>
-
               <div className={`inline-flex items-center gap-2 px-4 py-2 rounded-full ${quality.bgClass} border ${quality.borderClass}`}>
                 <span className={`w-2 h-2 rounded-full ${quality.dotClass}`} />
-                <span className={`text-xs font-bold ${quality.textClass}`}>{quality.label}</span>
+                <span className={`text-xs font-bold ${quality.textClass}`}>
+                  {quality.label}
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Anomaly Status */}
-          <div className={`rounded-3xl p-7 border-2 shadow-sm transition-all duration-500 ${
-            isAnomaly
-              ? 'bg-red-50 border-red-200 shadow-red-100'
-              : 'bg-emerald-50 border-emerald-200 shadow-emerald-50'
-          }`}>
+          {/* Device Health */}
+          <div className={`rounded-3xl p-7 border-2 shadow-sm transition-all duration-500 ${healthInfo.bgClass} ${healthInfo.borderClass}`}>
             <div className="flex items-center gap-2 mb-5">
-              <span className="text-secondary/80 text-xs font-semibold uppercase tracking-widest">Status Anomali</span>
+              <span className="text-secondary/80 text-xs font-semibold uppercase tracking-widest">
+                Status Perangkat
+              </span>
             </div>
-
-            <p className={`text-2xl font-bold mb-2 ${isAnomaly ? 'text-red-600' : 'text-emerald-600'}`}>
-              {anomaly === null ? 'Memuat…' : isAnomaly ? 'ANOMALI' : 'NORMAL'}
+            <div className="flex items-center gap-3 mb-2">
+              <HealthIcon className={`w-7 h-7 ${healthInfo.textClass} ${isCritical ? 'animate-pulse' : ''}`} />
+              <p className={`text-2xl font-bold ${healthInfo.textClass}`}>
+                {healthInfo.label}
+              </p>
+            </div>
+            <p className={`text-sm mt-2 ${healthInfo.textClass} opacity-70`}>
+              {healthInfo.desc}
             </p>
-
-            {isAnomaly && (
-              <div className="flex items-center gap-2 mt-1 mb-3">
-                <span className="animate-ping w-2 h-2 rounded-full bg-red-500 inline-flex" />
-                <span className="text-red-500 text-xs font-medium">Perlu perhatian segera!</span>
-              </div>
-            )}
-
-            <p className={`text-sm mt-2 ${isAnomaly ? 'text-red-400' : 'text-emerald-600/70'}`}>
-              {isAnomaly ? 'Nilai turbidity di luar ambang batas aman.' : 'Semua parameter dalam batas normal.'}
+            <p className="text-xs text-secondary/30 mt-4 font-mono">
+              raw: {deviceHealth ?? 'N/A'}
             </p>
           </div>
 
-          {/* ARIMA Prediction */}
+          {/* Prediction Card */}
           <div className="bg-white rounded-3xl p-7 border border-accent/60 shadow-sm">
-            <div className="flex items-center gap-2 mb-5">
-              <span className="text-secondary/80 text-xs font-semibold uppercase tracking-widest">Prediksi ARIMA</span>
+            <div className="flex items-center justify-between mb-5">
+              <span className="text-secondary/80 text-xs font-semibold uppercase tracking-widest">
+                Prediksi AI
+              </span>
+              {prediction === null && (
+                <span className="text-[10px] bg-amber-50 text-amber-600 border border-amber-200 px-2 py-0.5 rounded-full">
+                  Model belum aktif
+                </span>
+              )}
             </div>
-
             <p className="text-4xl font-bold text-secondary font-mono mb-2">
-              {prediction !== null ? prediction.toFixed(2) : '--'}
+              {prediction?.predicted_ntu !== undefined 
+                ? prediction.predicted_ntu.toFixed(2) 
+                : '--'
+              }
               <span className="text-xl font-medium text-secondary/50 ml-1">NTU</span>
             </p>
-
-            <p className="text-xs text-secondary/60 mt-3 leading-relaxed">
-              Estimasi nilai turbidity pada pembacaan berikutnya berdasarkan model time-series ARIMA.
+            
+            {/* Confidence interval */}
+            {prediction?.yhat_lower !== undefined && prediction?.yhat_upper !== undefined && (
+              <p className="text-xs text-secondary/60 mb-3">
+                CI: {prediction.yhat_lower.toFixed(1)} – {prediction.yhat_upper.toFixed(1)} NTU
+              </p>
+            )}
+            
+            <p className="text-xs text-secondary/60 mt-2 leading-relaxed">
+              Estimasi nilai turbidity {prediction?.target_time 
+                ? `pada ${new Date(prediction.target_time).toLocaleTimeString('id-ID')}` 
+                : 'berikutnya'
+              } berdasarkan model time-series.
             </p>
-
+            
+            {/* Anomaly indicator */}
+            {anomalyCount > 0 && (
+              <div className="mt-4 flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-xl bg-red-50 text-red-600 border border-red-200">
+                <Activity className="w-3 h-3 animate-pulse" />
+                {anomalyCount} anomali terdeteksi (24 jam)
+              </div>
+            )}
+            
+            {/* Progress indicator */}
             <div className="mt-4 h-1.5 rounded-full bg-accent/40 overflow-hidden">
               <div
                 className="h-full bg-secondary rounded-full transition-all duration-700"
-                style={{ width: prediction ? `${Math.min((prediction / 200) * 100, 100)}%` : '0%' }}
+                style={{ 
+                  width: prediction 
+                    ? `${Math.min((prediction.predicted_ntu / 200) * 100, 100)}%` 
+                    : '0%' 
+                }}
               />
             </div>
-            <p className="text-[10px] text-secondary/40 mt-1">Indikator relatif terhadap 200 NTU</p>
+            <p className="text-[10px] text-secondary/40 mt-1">
+              Indikator relatif terhadap 200 NTU
+            </p>
           </div>
         </div>
 
-        {/* ── Row 2: Stat mini cards ── */}
+        {/* ── Row 2: Stats ── */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatCard icon={TrendingUp} label="Rata-rata" value={`${avgValue?.toFixed(2) ?? '--'} NTU`} />
-          <StatCard icon={ArrowUpCircle} label="Maksimum" value={`${maxValue?.toFixed(2) ?? '--'} NTU`} />
-          <StatCard icon={ArrowDownCircle} label="Minimum" value={`${minValue?.toFixed(2) ?? '--'} NTU`} />
-          <StatCard icon={Database} label="Total Data" value={`${history.length} titik`} />
+          <StatCard 
+            icon={TrendingUp} 
+            label="Rata-rata" 
+            value={`${avgValue?.toFixed(2) ?? '--'} NTU`} 
+          />
+          <StatCard 
+            icon={ArrowUpCircle} 
+            label="Maksimum" 
+            value={`${maxValue?.toFixed(2) ?? '--'} NTU`} 
+          />
+          <StatCard 
+            icon={ArrowDownCircle} 
+            label="Minimum" 
+            value={`${minValue?.toFixed(2) ?? '--'} NTU`} 
+          />
+          <StatCard 
+            icon={Database} 
+            label="Total Data" 
+            value={`${history.length} titik`} 
+            subValue="data valid"
+          />
         </div>
+
         {/* ── Row 3: Chart ── */}
         <div className="bg-white rounded-3xl p-6 border border-accent/50 shadow-sm">
           <div className="flex items-center justify-between mb-6">
             <div>
-              <h2 className="text-primary font-bold text-lg">Grafik Turbidity Real-time</h2>
-              <p className="text-secondary/60 text-xs mt-0.5">Menampilkan 20 data pembacaan terakhir</p>
+              <h2 className="text-primary font-bold text-lg">
+                Grafik Turbidity Real-time
+              </h2>
+              <p className="text-secondary/60 text-xs mt-0.5">
+                20 pembacaan terakhir (data terfilter)
+              </p>
             </div>
             <span className="text-xs font-semibold text-secondary bg-accent/30 px-3 py-1.5 rounded-full border border-accent/50">
-              Auto-refresh 5s
+              {isOffline ? 'Offline Mode' : 'Auto-refresh 15s'}
             </span>
           </div>
           <div className="h-72 lg:h-80">
@@ -352,7 +841,7 @@ const Dashboard: React.FC = () => {
 
         {/* ── Row 4: Table + Guide ── */}
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
-
+          
           {/* Data Table */}
           <div className="lg:col-span-3 bg-white rounded-3xl border border-accent/50 shadow-sm overflow-hidden">
             <div className="px-6 py-5 border-b border-accent/40 flex items-center justify-between">
@@ -360,36 +849,53 @@ const Dashboard: React.FC = () => {
                 <h2 className="text-primary font-bold text-lg">Data Terbaru</h2>
                 <p className="text-secondary/60 text-xs mt-0.5">8 pembacaan terakhir</p>
               </div>
+              <button 
+                onClick={fetchAll}
+                className="text-xs font-semibold text-primary hover:text-secondary transition-colors flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Refresh
+              </button>
             </div>
-
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-accent/20">
-                    <th className="px-6 py-3 text-left text-xs font-bold text-secondary uppercase tracking-wider">Waktu</th>
-                    <th className="px-6 py-3 text-left text-xs font-bold text-secondary uppercase tracking-wider">NTU</th>
-                    <th className="px-6 py-3 text-left text-xs font-bold text-secondary uppercase tracking-wider">Status</th>
+                    <th className="px-6 py-3 text-left text-xs font-bold text-secondary uppercase tracking-wider">
+                      Waktu
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-bold text-secondary uppercase tracking-wider">
+                      NTU
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-bold text-secondary uppercase tracking-wider">
+                      Kualitas
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {history.slice(-8).reverse().map((d, i) => {
-                    const val    = Number(d.value);
-                    const status = getWaterQuality(val);
+                  {[...history].reverse().slice(0, 8).map((d, i) => {
+                    const statusInfo = getWaterQuality(d.ntu);
                     return (
                       <tr
                         key={i}
-                        className={`border-b border-accent/20 transition-colors hover:bg-accent/10 ${i % 2 === 0 ? 'bg-white' : 'bg-background/40'}`}
+                        className={`border-b border-accent/20 hover:bg-accent/10 transition-colors ${
+                          i % 2 === 0 ? 'bg-white' : 'bg-background/40'
+                        }`}
                       >
                         <td className="px-6 py-3.5 text-secondary/80 font-mono text-xs">
-                          {new Date(d.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                          {new Date(d.created_at).toLocaleTimeString('id-ID', { 
+                            hour: '2-digit', 
+                            minute: '2-digit', 
+                            second: '2-digit' 
+                          })}
+                        </td>
+                        <td className="px-6 py-3.5 font-bold text-primary font-mono">
+                          {d.ntu.toFixed(2)}
                         </td>
                         <td className="px-6 py-3.5">
-                          <span className="font-bold text-primary font-mono">{val.toFixed(2)}</span>
-                        </td>
-                        <td className="px-6 py-3.5">
-                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${status.bgClass} ${status.textClass} border ${status.borderClass}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${status.dotClass}`} />
-                            {status.label}
+                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${statusInfo.bgClass} ${statusInfo.textClass} border ${statusInfo.borderClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dotClass}`} />
+                            {d.status || statusInfo.label}
                           </span>
                         </td>
                       </tr>
@@ -402,14 +908,11 @@ const Dashboard: React.FC = () => {
 
           {/* Quality Guide */}
           <div className="lg:col-span-2 bg-white rounded-3xl border border-accent/50 shadow-sm overflow-hidden">
-            <div className="px-6 py-5 border-b border-accent/40 flex items-center justify-between">
-              <div>
-                <h2 className="text-primary font-bold text-lg">Panduan Kualitas</h2>
-                <p className="text-secondary/60 text-xs mt-0.5">Standar turbiditas air</p>
-              </div>
+            <div className="px-6 py-5 border-b border-accent/40">
+              <h2 className="text-primary font-bold text-lg">Panduan Kualitas</h2>
+              <p className="text-secondary/60 text-xs mt-0.5">Standar turbiditas air</p>
             </div>
-
-            <div className="p-5 space-y-3">
+            <div className="p-5 space-y-3 max-h-80 overflow-y-auto">
               {QUALITY_GUIDE.map((item, i) => (
                 <div
                   key={i}
@@ -418,10 +921,16 @@ const Dashboard: React.FC = () => {
                   <div className={`w-3 h-3 rounded-full ${item.dotClass} mt-1 shrink-0`} />
                   <div>
                     <div className="flex items-baseline gap-2">
-                      <span className="font-bold text-primary text-xs font-mono">{item.range}</span>
-                      <span className="font-semibold text-secondary text-xs">· {item.label}</span>
+                      <span className="font-bold text-primary text-xs font-mono">
+                        {item.range}
+                      </span>
+                      <span className="font-semibold text-secondary text-xs">
+                        · {item.label}
+                      </span>
                     </div>
-                    <p className="text-secondary/60 text-xs mt-0.5 leading-relaxed">{item.desc}</p>
+                    <p className="text-secondary/60 text-xs mt-0.5 leading-relaxed">
+                      {item.desc}
+                    </p>
                   </div>
                 </div>
               ))}
@@ -432,8 +941,10 @@ const Dashboard: React.FC = () => {
 
       {/* ══ FOOTER ══════════════════════════════════════════════════════════ */}
       <footer className="bg-primary/90 mt-10 py-6 px-10">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-center gap-2 text-accent/50 text-xs">
-          <p>© 2026 <span className="font-semibold text-accent/70 item-center">AQUOS</span> · Water Quality Monitoring System</p>
+        <div className="max-w-7xl mx-auto flex items-center justify-center text-accent/50 text-xs">
+          <p>
+            © 2026 <span className="font-semibold text-accent/70">AQUOS</span> · Water Quality Monitoring System
+          </p>
         </div>
       </footer>
     </div>
