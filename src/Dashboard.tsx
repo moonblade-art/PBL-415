@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Activity,
   RefreshCw,
+  LogOut,
 } from 'lucide-react';
 import {
   Chart as ChartJS,
@@ -304,7 +305,11 @@ const StatCard: React.FC<StatCardProps> = ({ icon: Icon, label, value, subValue 
 // MAIN DASHBOARD COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
 
-const Dashboard: React.FC = () => {
+interface DashboardProps {
+  onLogout: () => void;
+}
+
+const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   // State
   const [history, setHistory] = useState<TurbidityRecord[]>([]);
   const [deviceHealth, setDeviceHealth] = useState<string | null>(null);
@@ -576,6 +581,15 @@ const Dashboard: React.FC = () => {
     },
   };
 
+const handleLogout = () => {
+  localStorage.removeItem('isLoggedIn');
+
+  if (channel) {
+    supabase.removeChannel(channel);
+  }
+
+  onLogout();
+};
   // ─── LOADING STATE ────────────────────────────────────────────────────────
 
   if (isLoading && history.length === 0) {
@@ -635,7 +649,13 @@ const Dashboard: React.FC = () => {
                 {isOffline ? 'OFFLINE' : 'LIVE'}
               </span>
             </div>
-            
+            <button
+  onClick={handleLogout}
+  className="flex items-center gap-2 bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-xl text-sm font-semibold transition-all duration-200"
+>
+  <LogOut className="w-4 h-4" />
+  Logout
+</button>
             {lastUpdate && (
               <p className="text-accent/60 text-xs">
                 Diperbarui {lastUpdate.toLocaleTimeString('id-ID')}
