@@ -76,18 +76,6 @@ type WaterQuality = {
 type ConnectionStatus = 'online' | 'offline' | 'connecting';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SUPABASE CLIENT
-// ─────────────────────────────────────────────────────────────────────────────
-
-// Ganti dengan config project kamu
-const SUPABASE_URL = import.meta.env?.VITE_SUPABASE_URL || 
-                     'https://muvjxgjgbyztwrsdsvvf.supabase.co';
-const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY || 
-                          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im11dmp4Z2pnYnl6dHdyc2RzdnZmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc5MDU0NDMsImV4cCI6MjA5MzQ4MTQ0M30.5l2UHzNUMSK1ooS7ufv3WQMmDUKaZ3CpTP6AJUVbWXQ';
-
-const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-// ─────────────────────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
 
