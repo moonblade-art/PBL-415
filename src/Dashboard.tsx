@@ -1,7 +1,8 @@
 // src/Dashboard.tsx
 import React, { useEffect, useState, useCallback } from 'react';
 import { Line } from 'react-chartjs-2';
-import { createClient, SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
+import { supabase } from './supabaseClient';
+import { useDeviceStatus } from './hooks/useDeviceStatus';
 import {
   TrendingUp,
   ArrowUpCircle,
@@ -12,6 +13,8 @@ import {
   AlertTriangle,
   Activity,
   RefreshCw,
+  LogOut,
+  CheckCircle, // ← ✅ BARU: Import icon untuk notifikasi login
 } from 'lucide-react';
 import {
   Chart as ChartJS,
@@ -60,11 +63,6 @@ interface PredictionRecord {
   target_time: string;
 }
 
-interface DeviceRecord {
-  device_id: string;
-  last_seen_at: string;
-}
-
 type WaterQuality = {
   label: string;
   textClass: string;
@@ -75,17 +73,6 @@ type WaterQuality = {
 
 type ConnectionStatus = 'online' | 'offline' | 'connecting';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SUPABASE CLIENT
-// ─────────────────────────────────────────────────────────────────────────────
-
-// Ganti dengan config project kamu
-const SUPABASE_URL = import.meta.env?.VITE_SUPABASE_URL || 
-                     'https://muvjxgjgbyztwrsdsvvf.supabase.co';
-const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY || 
-                          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im11dmp4Z2pnYnl6dHdyc2RzdnZmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc5MDU0NDMsImV4cCI6MjA5MzQ4MTQ0M30.5l2UHzNUMSK1ooS7ufv3WQMmDUKaZ3CpTP6AJUVbWXQ';
-
-const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPERS
@@ -155,7 +142,17 @@ type HealthInfo = {
   icon: React.FC<{ className?: string }>;
 };
 
-const getHealthInfo = (raw: string | null): HealthInfo => {
+const getHealthInfo = (raw: string | null, isOffline: boolean): HealthInfo => {
+  if (isOffline)
+    return { 
+      label: 'Perangkat Offline', 
+      desc: 'Sensor terputus atau sedang tidak aktif.', 
+      textClass: 'text-gray-500', 
+      bgClass: 'bg-gray-100', 
+      borderClass: 'border-gray-300', 
+      icon: WifiOff 
+    };
+
   if (!raw)
     return { 
       label: 'Memuat...', 
@@ -304,7 +301,11 @@ const StatCard: React.FC<StatCardProps> = ({ icon: Icon, label, value, subValue 
 // MAIN DASHBOARD COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
 
-const Dashboard: React.FC = () => {
+interface DashboardProps {
+  onLogout: () => void;
+}
+
+const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   // State
   const [history, setHistory] = useState<TurbidityRecord[]>([]);
   const [deviceHealth, setDeviceHealth] = useState<string | null>(null);
@@ -313,11 +314,23 @@ const Dashboard: React.FC = () => {
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
-  const [lastSeen, setLastSeen] = useState<Date | null>(null);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  
+  // ✅ BARU: State untuk notifikasi login sukses
+  const [showLoginNotification, setShowLoginNotification] = useState(false);
 
-  // Ref for realtime channel
-  const [channel, setChannel] = useState<RealtimeChannel | null>(null);
+  const deviceStatuses = useDeviceStatus();
+  const primaryDevice  = deviceStatuses[0]; // Ambil device pertama (satu device)
+
+  const connectionStatus: ConnectionStatus = primaryDevice?.isOnline
+    ? 'online'
+    : primaryDevice
+      ? 'offline'
+      : 'connecting';
+
+  const lastSeen = primaryDevice?.last_seen_at
+    ? new Date(primaryDevice.last_seen_at)
+    : null;
 
   // ─── FETCH DATA ───────────────────────────────────────────────────────────
 
@@ -326,35 +339,17 @@ const Dashboard: React.FC = () => {
       const { data, error } = await supabase
         .from('turbidity_valid')
         .select('id, created_at, ntu, status, device_health, is_anomaly')
-        .order('created_at', { ascending: true })
+        .order('created_at', { ascending: false })
         .limit(20);
 
       if (error) throw error;
       
-      setHistory(data || []);
-      
-      // Update last seen time
-      if (data && data.length > 0) {
-        const latest = data[data.length - 1];
-        setLastSeen(new Date(latest.created_at));
-        
-        // Check if device is online (data received in last 60 seconds)
-        const timeDiff = Date.now() - new Date(latest.created_at).getTime();
-        if (timeDiff < 60000) {
-          setConnectionStatus('online');
-        } else if (timeDiff < 300000) { // 5 minutes
-          setConnectionStatus('connecting');
-        } else {
-          setConnectionStatus('offline');
-        }
-      } else {
-        setConnectionStatus('offline');
-      }
-      
+      // Status online/offline ditangani useDeviceStatus hook via heartbeat
+      setHistory((data || []).reverse());
+
     } catch (e: any) {
       console.error('[fetch] turbidity:', e);
       setError('Gagal memuat data turbidity');
-      setConnectionStatus('offline');
     }
   }, []);
 
@@ -435,33 +430,23 @@ const Dashboard: React.FC = () => {
           event: 'INSERT',
           schema: 'public',
           table: 'turbidity_data',
-          filter: 'is_valid=eq.true',
         },
         (payload) => {
-          console.log('[Realtime] New data:', payload);
-          // Fetch latest data when new record arrives
+          console.log('[Realtime] New data inserted to turbidity_data:', payload);
+          // Status online/offline ditangani useDeviceStatus hook via heartbeat
           fetchTurbidity();
           fetchDeviceHealth();
           setLastUpdate(new Date());
-          setConnectionStatus('online');
         }
       )
       .on('system', { event: '*' }, (payload) => {
         console.log('[Realtime] System event:', payload);
-        if (payload.type === 'SYSTEM' && payload.status === 'ok') {
-          setConnectionStatus('online');
-        }
+        // Jangan set connectionStatus di sini (koneksi websocket ke browser != koneksi ESP32)
       })
       .subscribe((status) => {
         console.log('[Realtime] Subscription status:', status);
-        if (status === 'SUBSCRIBED') {
-          setConnectionStatus('online');
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          setConnectionStatus('offline');
-        }
+        // Jangan set connectionStatus di sini (koneksi websocket ke browser != koneksi ESP32)
       });
-
-    setChannel(realtimeChannel);
 
     // Polling fallback (every 15 seconds)
     const pollingInterval = setInterval(() => {
@@ -477,9 +462,22 @@ const Dashboard: React.FC = () => {
     };
   }, [fetchAll, fetchTurbidity, fetchDeviceHealth]);
 
+  useEffect(() => {
+    if (sessionStorage.getItem('aquos_just_logged_in') === 'true') {
+      setShowLoginNotification(true);
+      sessionStorage.removeItem('aquos_just_logged_in');
+
+      const timer = setTimeout(() => {
+        setShowLoginNotification(false);
+      }, 4000);
+
+      return () => clearTimeout(timer);
+    }
+  }, []);
+
   // ─── DERIVED VALUES ───────────────────────────────────────────────────────
 
-  const currentNTU = history.length > 0 ? history[history.length - 1].ntu : null;
+  const currentNTU = history.length > 0 ? history[0].ntu : null;
   
   const avgValue = history.length > 0 
     ? history.reduce((sum, d) => sum + d.ntu, 0) / history.length 
@@ -489,11 +487,12 @@ const Dashboard: React.FC = () => {
   const minValue = history.length > 0 ? Math.min(...history.map(d => d.ntu)) : null;
 
   const quality = getWaterQuality(currentNTU);
-  const healthInfo = getHealthInfo(deviceHealth);
-  const HealthIcon = healthInfo.icon;
   
   const isCritical = ['CR', 'SENSOR_DRY', 'ADC_ANOMALI'].includes(deviceHealth || '');
   const isOffline = connectionStatus === 'offline';
+
+  const healthInfo = getHealthInfo(deviceHealth, isOffline);
+  const HealthIcon = healthInfo.icon;
 
   // ─── CHART DATA ───────────────────────────────────────────────────────────
 
@@ -622,20 +621,32 @@ const Dashboard: React.FC = () => {
           </div>
           
           <div className="flex flex-col items-end gap-2">
-            {/* Connection Status Badge */}
-            <div className={`flex items-center gap-2 border rounded-full px-4 py-2 backdrop-blur-sm transition-all duration-300 ${
-              isOffline 
-                ? 'bg-gray-100/20 border-gray-300/30' 
-                : 'bg-white/10 border-white/15'
-            }`}>
-              <PulseDot status={connectionStatus} />
-              <span className={`text-xs font-semibold tracking-widest uppercase ${
-                isOffline ? 'text-gray-300' : 'text-white'
+            <div className="flex items-center gap-3">
+              {/* Connection Status Badge */}
+              <div className={`flex items-center gap-2 border rounded-full px-4 py-2 backdrop-blur-sm transition-all duration-300 ${
+                isOffline 
+                  ? 'bg-gray-100/20 border-gray-300/30' 
+                  : 'bg-white/10 border-white/15'
               }`}>
-                {isOffline ? 'OFFLINE' : 'LIVE'}
-              </span>
+                <PulseDot status={connectionStatus} />
+                <span className={`text-xs font-semibold tracking-widest uppercase ${
+                  isOffline ? 'text-gray-300' : 'text-white'
+                }`}>
+                  {isOffline ? 'OFFLINE' : 'LIVE'}
+                </span>
+              </div>
+
+              {/* Logout Button */}
+              <button
+                onClick={() => setShowLogoutModal(true)}
+                title="Keluar"
+                className="flex items-center gap-1.5 bg-white/10 border border-white/15 hover:bg-red-500/20 hover:border-red-300/30 text-white/80 hover:text-white rounded-full px-3 py-2 text-xs font-semibold transition-all duration-200"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Keluar</span>
+              </button>
             </div>
-            
+
             {lastUpdate && (
               <p className="text-accent/60 text-xs">
                 Diperbarui {lastUpdate.toLocaleTimeString('id-ID')}
@@ -644,6 +655,16 @@ const Dashboard: React.FC = () => {
           </div>
         </div>
       </header>
+
+      <div className={`fixed top-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3
+        px-5 py-3.5 rounded-2xl shadow-lg border text-sm font-medium font-poppins
+        whitespace-nowrap pointer-events-none transition-all duration-300
+        ${showLoginNotification ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-3'}
+        bg-emerald-50 border-emerald-200 text-emerald-700`}
+        role="alert">
+        <CheckCircle className="w-5 h-5 text-emerald-500 shrink-0" />
+        <span>Berhasil masuk! Selamat datang di Dashboard AQUOS.</span>
+      </div>
 
       {/* ══ MAIN ════════════════════════════════════════════════════════════ */}
       <main className="max-w-[95%] mx-auto px-6 lg:px-10 py-8 space-y-6">
@@ -730,9 +751,6 @@ const Dashboard: React.FC = () => {
             <p className={`text-sm mt-2 ${healthInfo.textClass} opacity-70`}>
               {healthInfo.desc}
             </p>
-            <p className="text-xs text-secondary/30 mt-4 font-mono">
-              raw: {deviceHealth ?? 'N/A'}
-            </p>
           </div>
 
           {/* Prediction Card */}
@@ -743,7 +761,7 @@ const Dashboard: React.FC = () => {
               </span>
               {prediction === null && (
                 <span className="text-[10px] bg-amber-50 text-amber-600 border border-amber-200 px-2 py-0.5 rounded-full">
-                  Model belum aktif
+                  Prediksi AI (Prophet)
                 </span>
               )}
             </div>
@@ -912,7 +930,7 @@ const Dashboard: React.FC = () => {
               <h2 className="text-primary font-bold text-lg">Panduan Kualitas</h2>
               <p className="text-secondary/60 text-xs mt-0.5">Standar turbiditas air</p>
             </div>
-            <div className="p-5 space-y-3 max-h-80 overflow-y-auto">
+            <div className="p-5 space-y-3">
               {QUALITY_GUIDE.map((item, i) => (
                 <div
                   key={i}
@@ -947,6 +965,41 @@ const Dashboard: React.FC = () => {
           </p>
         </div>
       </footer>
+
+      {/* ── LOGOUT MODAL ── */}
+      <div
+        className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm transition-all duration-300 ${
+          showLogoutModal ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+        }`}
+      >
+        <div
+          className={`bg-white rounded-3xl p-8 max-w-sm w-full shadow-2xl border border-accent/20 font-poppins transform transition-all duration-300 ${
+            showLogoutModal ? 'scale-100 translate-y-0' : 'scale-95 translate-y-4'
+          }`}
+        >
+          <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-6">
+            <LogOut className="w-8 h-8 text-red-500" />
+          </div>
+          <h3 className="text-xl font-bold text-primary text-center mb-2">Keluar dari AQUOS?</h3>
+          <p className="text-sm text-secondary/70 text-center mb-8">
+            Apakah Anda yakin ingin keluar dari halaman monitoring dashboard?
+          </p>
+          <div className="flex gap-3">
+            <button
+              onClick={() => setShowLogoutModal(false)}
+              className="flex-1 py-3 px-4 rounded-xl text-sm font-semibold text-secondary bg-gray-100 hover:bg-gray-200 transition-colors"
+            >
+              Batal
+            </button>
+            <button
+              onClick={onLogout}
+              className="flex-1 py-3 px-4 rounded-xl text-sm font-semibold text-white bg-red-500 hover:bg-red-600 shadow-md shadow-red-500/20 transition-all"
+            >
+              Ya, Keluar
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
