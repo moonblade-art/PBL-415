@@ -14,7 +14,10 @@ import {
   Activity,
   RefreshCw,
   LogOut,
-  CheckCircle, // ← ✅ BARU: Import icon untuk notifikasi login
+  CheckCircle,
+  ChevronLeft,
+  ChevronRight,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   Chart as ChartJS,
@@ -49,6 +52,7 @@ ChartJS.register(
 interface TurbidityRecord {
   id: string;
   created_at: string;
+  recorded_at: string | null;
   ntu: number;
   status: string;
   device_health: string;
@@ -73,10 +77,14 @@ type WaterQuality = {
 
 type ConnectionStatus = 'online' | 'offline' | 'connecting';
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Ambil timestamp yang paling akurat: recorded_at (waktu sensor) > created_at (waktu server) */
+const getDisplayTime = (record: TurbidityRecord): string => {
+  return record.recorded_at || record.created_at;
+};
 
 const getWaterQuality = (ntu: number | null): WaterQuality => {
   if (ntu === null)
@@ -87,7 +95,7 @@ const getWaterQuality = (ntu: number | null): WaterQuality => {
       dotClass: 'bg-gray-400', 
       borderClass: 'border-gray-200' 
     };
-  
+
   if (ntu <= 5)
     return { 
       label: 'Sangat Jernih', 
@@ -96,7 +104,7 @@ const getWaterQuality = (ntu: number | null): WaterQuality => {
       dotClass: 'bg-emerald-500', 
       borderClass: 'border-emerald-200' 
     };
-  
+
   if (ntu <= 25)
     return { 
       label: 'Jernih',        
@@ -105,7 +113,7 @@ const getWaterQuality = (ntu: number | null): WaterQuality => {
       dotClass: 'bg-teal-500',    
       borderClass: 'border-teal-200'    
     };
-  
+
   if (ntu <= 50)
     return { 
       label: 'Agak Keruh',    
@@ -114,7 +122,7 @@ const getWaterQuality = (ntu: number | null): WaterQuality => {
       dotClass: 'bg-amber-500',   
       borderClass: 'border-amber-200'   
     };
-  
+
   if (ntu <= 100)
     return { 
       label: 'Keruh',         
@@ -123,7 +131,7 @@ const getWaterQuality = (ntu: number | null): WaterQuality => {
       dotClass: 'bg-orange-500',  
       borderClass: 'border-orange-200'  
     };
-  
+
   return { 
     label: 'Sangat Keruh', 
     textClass: 'text-red-600',     
@@ -162,7 +170,7 @@ const getHealthInfo = (raw: string | null, isOffline: boolean): HealthInfo => {
       borderClass: 'border-gray-200', 
       icon: Wifi 
     };
-  
+
   switch (raw) {
     case 'OK':
     case 'BOOT_OK':
@@ -174,7 +182,7 @@ const getHealthInfo = (raw: string | null, isOffline: boolean): HealthInfo => {
         borderClass: 'border-emerald-200', 
         icon: Wifi 
       };
-    
+
     case 'WN':
       return { 
         label: 'Mode Lokal', 
@@ -184,7 +192,7 @@ const getHealthInfo = (raw: string | null, isOffline: boolean): HealthInfo => {
         borderClass: 'border-amber-200', 
         icon: WifiOff 
       };
-    
+
     case 'CR':
     case 'SENSOR_DRY':
       return { 
@@ -195,7 +203,7 @@ const getHealthInfo = (raw: string | null, isOffline: boolean): HealthInfo => {
         borderClass: 'border-red-200', 
         icon: AlertTriangle 
       };
-    
+
     case 'ADC_ANOMALI':
       return { 
         label: 'ADC Anomali', 
@@ -205,7 +213,7 @@ const getHealthInfo = (raw: string | null, isOffline: boolean): HealthInfo => {
         borderClass: 'border-red-200', 
         icon: AlertTriangle 
       };
-    
+
     default:
       return { 
         label: raw, 
@@ -297,6 +305,49 @@ const StatCard: React.FC<StatCardProps> = ({ icon: Icon, label, value, subValue 
   </div>
 );
 
+/** Komponen Pagination reusable */
+interface PaginationProps {
+  currentPage: number;
+  totalItems: number;
+  itemsPerPage: number;
+  onPageChange: (page: number) => void;
+}
+
+const Pagination: React.FC<PaginationProps> = ({ currentPage, totalItems, itemsPerPage, onPageChange }) => {
+  const totalPages = Math.ceil(totalItems / itemsPerPage);
+  if (totalPages <= 1) return null;
+
+  return (
+    <div className="flex items-center justify-center gap-2 mt-4 pt-4 border-t border-accent/30">
+      <button
+        onClick={() => onPageChange(currentPage - 1)}
+        disabled={currentPage === 0}
+        className={`p-2 rounded-lg transition-colors ${
+          currentPage === 0 
+            ? 'text-gray-300 cursor-not-allowed' 
+            : 'text-primary hover:bg-accent/30'
+        }`}
+      >
+        <ChevronLeft className="w-4 h-4" />
+      </button>
+      <span className="text-xs font-semibold text-secondary px-3 py-1 bg-accent/20 rounded-lg">
+        Halaman {currentPage + 1} dari {totalPages}
+      </span>
+      <button
+        onClick={() => onPageChange(currentPage + 1)}
+        disabled={currentPage >= totalPages - 1}
+        className={`p-2 rounded-lg transition-colors ${
+          currentPage >= totalPages - 1 
+            ? 'text-gray-300 cursor-not-allowed' 
+            : 'text-primary hover:bg-accent/30'
+        }`}
+      >
+        <ChevronRight className="w-4 h-4" />
+      </button>
+    </div>
+  );
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // MAIN DASHBOARD COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
@@ -305,9 +356,12 @@ interface DashboardProps {
   onLogout: () => void;
 }
 
+const ITEMS_PER_PAGE = 20;
+
 const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   // State
   const [history, setHistory] = useState<TurbidityRecord[]>([]);
+  const [anomalies, setAnomalies] = useState<TurbidityRecord[]>([]);
   const [deviceHealth, setDeviceHealth] = useState<string | null>(null);
   const [prediction, setPrediction] = useState<PredictionRecord | null>(null);
   const [anomalyCount, setAnomalyCount] = useState<number>(0);
@@ -315,12 +369,16 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  
-  // ✅ BARU: State untuk notifikasi login sukses
+
+  // Paging state
+  const [dataPage, setDataPage] = useState(0);
+  const [anomalyPage, setAnomalyPage] = useState(0);
+
+  // Login notification
   const [showLoginNotification, setShowLoginNotification] = useState(false);
 
   const deviceStatuses = useDeviceStatus();
-  const primaryDevice  = deviceStatuses[0]; // Ambil device pertama (satu device)
+  const primaryDevice  = deviceStatuses[0];
 
   const connectionStatus: ConnectionStatus = primaryDevice?.isOnline
     ? 'online'
@@ -338,18 +396,37 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
     try {
       const { data, error } = await supabase
         .from('turbidity_valid')
-        .select('id, created_at, ntu, status, device_health, is_anomaly')
+        .select('id, created_at, recorded_at, ntu, status, device_health, is_anomaly')
         .order('created_at', { ascending: false })
         .limit(20);
 
       if (error) throw error;
-      
-      // Status online/offline ditangani useDeviceStatus hook via heartbeat
-      setHistory((data || []).reverse());
+
+      // Simpan as-is (descending: terbaru di index 0)
+      setHistory(data || []);
 
     } catch (e: any) {
       console.error('[fetch] turbidity:', e);
       setError('Gagal memuat data turbidity');
+    }
+  }, []);
+
+  const fetchAnomalies = useCallback(async () => {
+    try {
+      const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+      const { data, error } = await supabase
+        .from('turbidity_valid')
+        .select('id, created_at, recorded_at, ntu, status, device_health, is_anomaly')
+        .eq('is_anomaly', true)
+        .gte('created_at', cutoff24h)
+        .order('created_at', { ascending: false })
+        .limit(20);
+
+      if (error) throw error;
+      setAnomalies(data || []);
+    } catch (e: any) {
+      console.error('[fetch] anomalies:', e);
     }
   }, []);
 
@@ -387,11 +464,13 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
   const fetchAnomalyCount = useCallback(async () => {
     try {
+      const cutoff24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
       const { count, error } = await supabase
-        .from('turbidity_data')
+        .from('turbidity_valid')
         .select('id', { count: 'exact', head: true })
         .eq('is_anomaly', true)
-        .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString());
+        .gte('created_at', cutoff24h);
 
       if (error) throw error;
       setAnomalyCount(count || 0);
@@ -403,25 +482,24 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
   const fetchAll = useCallback(async () => {
     setIsLoading(true);
     setError(null);
-    
+
     await Promise.all([
       fetchTurbidity(),
+      fetchAnomalies(),
       fetchDeviceHealth(),
       fetchPrediction(),
       fetchAnomalyCount(),
     ]);
-    
+
     setLastUpdate(new Date());
     setIsLoading(false);
-  }, [fetchTurbidity, fetchDeviceHealth, fetchPrediction, fetchAnomalyCount]);
+  }, [fetchTurbidity, fetchAnomalies, fetchDeviceHealth, fetchPrediction, fetchAnomalyCount]);
 
   // ─── REALTIME SUBSCRIPTION ────────────────────────────────────────────────
 
   useEffect(() => {
-    // Initial fetch
     fetchAll();
 
-    // Setup realtime subscription
     const realtimeChannel = supabase
       .channel('turbidity_changes')
       .on(
@@ -433,34 +511,27 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
         },
         (payload) => {
           console.log('[Realtime] New data inserted to turbidity_data:', payload);
-          // Status online/offline ditangani useDeviceStatus hook via heartbeat
           fetchTurbidity();
+          fetchAnomalies();
           fetchDeviceHealth();
           setLastUpdate(new Date());
         }
       )
-      .on('system', { event: '*' }, (payload) => {
-        console.log('[Realtime] System event:', payload);
-        // Jangan set connectionStatus di sini (koneksi websocket ke browser != koneksi ESP32)
-      })
       .subscribe((status) => {
         console.log('[Realtime] Subscription status:', status);
-        // Jangan set connectionStatus di sini (koneksi websocket ke browser != koneksi ESP32)
       });
 
-    // Polling fallback (every 15 seconds)
     const pollingInterval = setInterval(() => {
       fetchAll();
     }, 15000);
 
-    // Cleanup
     return () => {
       if (realtimeChannel) {
         supabase.removeChannel(realtimeChannel);
       }
       clearInterval(pollingInterval);
     };
-  }, [fetchAll, fetchTurbidity, fetchDeviceHealth]);
+  }, [fetchAll, fetchTurbidity, fetchAnomalies, fetchDeviceHealth]);
 
   useEffect(() => {
     if (sessionStorage.getItem('aquos_just_logged_in') === 'true') {
@@ -477,28 +548,43 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
   // ─── DERIVED VALUES ───────────────────────────────────────────────────────
 
+  // history[0] = data TERBARU (karena descending, tidak di-reverse)
   const currentNTU = history.length > 0 ? history[0].ntu : null;
-  
+
   const avgValue = history.length > 0 
     ? history.reduce((sum, d) => sum + d.ntu, 0) / history.length 
     : null;
-  
+
   const maxValue = history.length > 0 ? Math.max(...history.map(d => d.ntu)) : null;
   const minValue = history.length > 0 ? Math.min(...history.map(d => d.ntu)) : null;
 
   const quality = getWaterQuality(currentNTU);
-  
+
   const isCritical = ['CR', 'SENSOR_DRY', 'ADC_ANOMALI'].includes(deviceHealth || '');
   const isOffline = connectionStatus === 'offline';
 
   const healthInfo = getHealthInfo(deviceHealth, isOffline);
   const HealthIcon = healthInfo.icon;
 
+  // Paging: slice data untuk tabel (terbaru di atas, sudah descending)
+  const paginatedData = history.slice(
+    dataPage * ITEMS_PER_PAGE, 
+    (dataPage + 1) * ITEMS_PER_PAGE
+  );
+
+  // Paging: slice data anomali
+  const paginatedAnomalies = anomalies.slice(
+    anomalyPage * ITEMS_PER_PAGE,
+    (anomalyPage + 1) * ITEMS_PER_PAGE
+  );
+
   // ─── CHART DATA ───────────────────────────────────────────────────────────
+  // Chart butuh ascending (terlama ke terbaru), jadi reverse history
+  const chartHistory = [...history].reverse();
 
   const chartData: ChartData<'line'> = {
-    labels: history.map(d => 
-      new Date(d.created_at).toLocaleTimeString('id-ID', { 
+    labels: chartHistory.map(d => 
+      new Date(getDisplayTime(d)).toLocaleTimeString('id-ID', { 
         hour: '2-digit', 
         minute: '2-digit',
         second: '2-digit'
@@ -506,7 +592,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
     ),
     datasets: [{
       label: 'Turbidity (NTU)',
-      data: history.map(d => d.ntu),
+      data: chartHistory.map(d => d.ntu),
       borderColor: '#567C8D',
       backgroundColor: (ctx) => {
         if (!ctx.chart.ctx) return 'rgba(86,124,141,0.1)';
@@ -543,7 +629,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
             return yValue !== null ? `${yValue.toFixed(2)} NTU` : 'N/A';
           },
           afterLabel: (ctx) => {
-            const record = history[ctx.dataIndex];
+            const record = chartHistory[ctx.dataIndex];
             return record.status ? `Status: ${record.status}` : '';
           },
         },
@@ -596,7 +682,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
   return (
     <div className="min-h-screen bg-background font-poppins">
-      
+
       {/* ══ HEADER ═════════════════════════════════════════════════════════ */}
       <header className="relative bg-primary overflow-hidden">
         <WaveDecor />
@@ -619,10 +705,9 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
               </p>
             </div>
           </div>
-          
+
           <div className="flex flex-col items-end gap-2">
             <div className="flex items-center gap-3">
-              {/* Connection Status Badge */}
               <div className={`flex items-center gap-2 border rounded-full px-4 py-2 backdrop-blur-sm transition-all duration-300 ${
                 isOffline 
                   ? 'bg-gray-100/20 border-gray-300/30' 
@@ -636,7 +721,6 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
                 </span>
               </div>
 
-              {/* Logout Button */}
               <button
                 onClick={() => setShowLogoutModal(true)}
                 title="Keluar"
@@ -656,6 +740,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
         </div>
       </header>
 
+      {/* Login Notification */}
       <div className={`fixed top-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3
         px-5 py-3.5 rounded-2xl shadow-lg border text-sm font-medium font-poppins
         whitespace-nowrap pointer-events-none transition-all duration-300
@@ -668,7 +753,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
       {/* ══ MAIN ════════════════════════════════════════════════════════════ */}
       <main className="max-w-[95%] mx-auto px-6 lg:px-10 py-8 space-y-6">
-        
+
         {/* ── Error Banner ── */}
         {error && (
           <div className="flex items-center gap-3 bg-red-50 border border-red-200 rounded-2xl px-5 py-4 text-red-700">
@@ -711,7 +796,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
 
         {/* ── Row 1: Hero Cards ── */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          
+
           {/* Current NTU */}
           <div className="relative bg-primary rounded-3xl p-7 overflow-hidden shadow-lg shadow-primary/20">
             <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-secondary/30" />
@@ -772,30 +857,27 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
               }
               <span className="text-xl font-medium text-secondary/50 ml-1">NTU</span>
             </p>
-            
-            {/* Confidence interval */}
+
             {prediction?.yhat_lower !== undefined && prediction?.yhat_upper !== undefined && (
               <p className="text-xs text-secondary/60 mb-3">
                 CI: {prediction.yhat_lower.toFixed(1)} – {prediction.yhat_upper.toFixed(1)} NTU
               </p>
             )}
-            
+
             <p className="text-xs text-secondary/60 mt-2 leading-relaxed">
               Estimasi nilai turbidity {prediction?.target_time 
                 ? `pada ${new Date(prediction.target_time).toLocaleTimeString('id-ID')}` 
                 : 'berikutnya'
               } berdasarkan model time-series.
             </p>
-            
-            {/* Anomaly indicator */}
+
             {anomalyCount > 0 && (
               <div className="mt-4 flex items-center gap-2 text-xs font-semibold px-3 py-2 rounded-xl bg-red-50 text-red-600 border border-red-200">
                 <Activity className="w-3 h-3 animate-pulse" />
                 {anomalyCount} anomali terdeteksi (24 jam)
               </div>
             )}
-            
-            {/* Progress indicator */}
+
             <div className="mt-4 h-1.5 rounded-full bg-accent/40 overflow-hidden">
               <div
                 className="h-full bg-secondary rounded-full transition-all duration-700"
@@ -832,7 +914,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
           <StatCard 
             icon={Database} 
             label="Total Data" 
-            value={`${history.length} titik`} 
+            value={`${history.length} data`} 
             subValue="data valid"
           />
         </div>
@@ -857,15 +939,17 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
           </div>
         </div>
 
-        {/* ── Row 4: Table + Guide ── */}
+        {/* ── Row 4: Data Table + Guide ── */}
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
-          
+
           {/* Data Table */}
           <div className="lg:col-span-3 bg-white rounded-3xl border border-accent/50 shadow-sm overflow-hidden">
             <div className="px-6 py-5 border-b border-accent/40 flex items-center justify-between">
               <div>
                 <h2 className="text-primary font-bold text-lg">Data Terbaru</h2>
-                <p className="text-secondary/60 text-xs mt-0.5">8 pembacaan terakhir</p>
+                <p className="text-secondary/60 text-xs mt-0.5">
+                  {history.length} data tersimpan
+                </p>
               </div>
               <button 
                 onClick={fetchAll}
@@ -888,24 +972,35 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
                     <th className="px-6 py-3 text-left text-xs font-bold text-secondary uppercase tracking-wider">
                       Kualitas
                     </th>
+                    <th className="px-6 py-3 text-left text-xs font-bold text-secondary uppercase tracking-wider">
+                      Anomali
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {[...history].reverse().slice(0, 8).map((d, i) => {
+                  {paginatedData.map((d, i) => {
                     const statusInfo = getWaterQuality(d.ntu);
+                    const displayTime = getDisplayTime(d);
                     return (
                       <tr
-                        key={i}
+                        key={d.id}
                         className={`border-b border-accent/20 hover:bg-accent/10 transition-colors ${
                           i % 2 === 0 ? 'bg-white' : 'bg-background/40'
                         }`}
                       >
                         <td className="px-6 py-3.5 text-secondary/80 font-mono text-xs">
-                          {new Date(d.created_at).toLocaleTimeString('id-ID', { 
+                          {new Date(displayTime).toLocaleTimeString('id-ID', { 
                             hour: '2-digit', 
                             minute: '2-digit', 
                             second: '2-digit' 
                           })}
+                          <span className="block text-[10px] text-secondary/40">
+                            {new Date(displayTime).toLocaleDateString('id-ID', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric'
+                            })}
+                          </span>
                         </td>
                         <td className="px-6 py-3.5 font-bold text-primary font-mono">
                           {d.ntu.toFixed(2)}
@@ -916,12 +1011,30 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
                             {d.status || statusInfo.label}
                           </span>
                         </td>
+                        <td className="px-6 py-3.5">
+                          {d.is_anomaly ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold bg-red-50 text-red-600 border border-red-200">
+                              <ShieldAlert className="w-3 h-3" />
+                              ANOMALI
+                            </span>
+                          ) : (
+                            <span className="text-xs text-secondary/40">Normal</span>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
+
+            {/* Pagination Data Utama */}
+            <Pagination 
+              currentPage={dataPage}
+              totalItems={history.length}
+              itemsPerPage={ITEMS_PER_PAGE}
+              onPageChange={setDataPage}
+            />
           </div>
 
           {/* Quality Guide */}
@@ -955,6 +1068,104 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
             </div>
           </div>
         </div>
+
+        {/* ── Row 5: Anomaly Table (Hanya tampil jika ada anomali dalam 24 jam) ── */}
+        {anomalies.length > 0 && (
+          <div className="bg-white rounded-3xl border border-accent/50 shadow-sm overflow-hidden">
+            <div className="px-6 py-5 border-b border-accent/40 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-lg bg-red-50 flex items-center justify-center">
+                  <ShieldAlert className="w-4 h-4 text-red-500" />
+                </div>
+                <div>
+                  <h2 className="text-primary font-bold text-lg">Data Anomali</h2>
+                  <p className="text-secondary/60 text-xs mt-0.5">
+                    {anomalies.length} anomali terdeteksi dalam 24 jam terakhir
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={fetchAll}
+                className="text-xs font-semibold text-primary hover:text-secondary transition-colors flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Refresh
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="bg-red-50/50">
+                    <th className="px-6 py-3 text-left text-xs font-bold text-red-700 uppercase tracking-wider">
+                      Waktu
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-bold text-red-700 uppercase tracking-wider">
+                      NTU
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-bold text-red-700 uppercase tracking-wider">
+                      Status
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-bold text-red-700 uppercase tracking-wider">
+                      Device Health
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginatedAnomalies.map((d, i) => {
+                    const statusInfo = getWaterQuality(d.ntu);
+                    const displayTime = getDisplayTime(d);
+                    return (
+                      <tr
+                        key={d.id}
+                        className={`border-b border-red-100 hover:bg-red-50/30 transition-colors ${
+                          i % 2 === 0 ? 'bg-white' : 'bg-red-50/10'
+                        }`}
+                      >
+                        <td className="px-6 py-3.5 text-secondary/80 font-mono text-xs">
+                          {new Date(displayTime).toLocaleTimeString('id-ID', { 
+                            hour: '2-digit', 
+                            minute: '2-digit', 
+                            second: '2-digit' 
+                          })}
+                          <span className="block text-[10px] text-secondary/40">
+                            {new Date(displayTime).toLocaleDateString('id-ID', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric'
+                            })}
+                          </span>
+                        </td>
+                        <td className="px-6 py-3.5 font-bold text-red-600 font-mono">
+                          {d.ntu.toFixed(2)}
+                        </td>
+                        <td className="px-6 py-3.5">
+                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${statusInfo.bgClass} ${statusInfo.textClass} border ${statusInfo.borderClass}`}>
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusInfo.dotClass}`} />
+                            {d.status || statusInfo.label}
+                          </span>
+                        </td>
+                        <td className="px-6 py-3.5">
+                          <span className="text-xs font-medium text-secondary/70">
+                            {d.device_health || 'OK'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination Anomali */}
+            <Pagination 
+              currentPage={anomalyPage}
+              totalItems={anomalies.length}
+              itemsPerPage={ITEMS_PER_PAGE}
+              onPageChange={setAnomalyPage}
+            />
+          </div>
+        )}
       </main>
 
       {/* ══ FOOTER ══════════════════════════════════════════════════════════ */}
@@ -983,7 +1194,7 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
           <h3 className="text-xl font-bold text-primary text-center mb-2">Keluar dari AQUOS?</h3>
           <p className="text-sm text-secondary/70 text-center mb-8">
             Apakah Anda yakin ingin keluar dari halaman monitoring dashboard?
-          </p>
+          </p>  
           <div className="flex gap-3">
             <button
               onClick={() => setShowLogoutModal(false)}
