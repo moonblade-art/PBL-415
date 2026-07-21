@@ -989,11 +989,11 @@ const Dashboard: React.FC<DashboardProps> = ({ onLogout }) => {
                         }`}
                       >
                         <td className="px-6 py-3.5 text-secondary/80 font-mono text-xs">
-                          {new Date(displayTime).toLocaleTimeString('id-ID', { 
+                          {/* {new Date(displayTime).toLocaleTimeString('id-ID', { 
                             hour: '2-digit', 
                             minute: '2-digit', 
                             second: '2-digit' 
-                          })}
+                          })} */}
                           <span className="block text-[10px] text-secondary/40">
                             {new Date(displayTime).toLocaleDateString('id-ID', {
                               day: '2-digit',
